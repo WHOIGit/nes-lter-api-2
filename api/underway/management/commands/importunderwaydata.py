@@ -2,6 +2,7 @@
 import glob
 import logging
 from django.core.management.base import BaseCommand, CommandError
+from django.db import transaction
 from io import BytesIO, StringIO
 import pandas as pd
 from core.models import Cruise
@@ -174,11 +175,15 @@ class Command(BaseCommand):
                 start_datetime = None if pd.isna(start_datetime) else self.make_aware_if_naive(start_datetime)
                 end_datetime = None if pd.isna(end_datetime) else self.make_aware_if_naive(end_datetime)                
 
-                Underway.objects.update_or_create(
+                # one Underway record per cruise: replace any existing ones so a
+                # re-import with different start/end times doesn't add a duplicate
+                with transaction.atomic():
+                    Underway.objects.filter(cruise=cruise).delete()
+                    Underway.objects.create(
                         cruise=cruise,
                         start_datetime=start_datetime,
                         end_datetime=end_datetime,
-                        )       
+                    )
                 
                 # Store the Underway data in the vast media store
                 csv_buffer = StringIO()
