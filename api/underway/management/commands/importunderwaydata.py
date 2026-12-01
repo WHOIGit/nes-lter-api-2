@@ -2,11 +2,12 @@
 import glob
 import logging
 from django.core.management.base import BaseCommand, CommandError
+from django.db import transaction
 from io import BytesIO, StringIO
 import pandas as pd
 from core.models import Cruise
 from core.models import Underway
-from core.utils import clean_column_names, get_store, date_time_to_datetime
+from core.utils import clean_column_names, get_store, date_time_to_datetime, truncate_to_seconds
 from pathlib import Path
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -121,18 +122,18 @@ class Command(BaseCommand):
                     combined_data = pd.concat(data_frames, ignore_index=True)
 
                     if cruise_prefix in ('ar', 'at'):
-                        combined_data.insert(0, self.DATETIME, date_time_to_datetime(combined_data.pop('DATE_GMT'), combined_data.pop(' TIME_GMT')))
+                        combined_data.insert(0, self.DATETIME, truncate_to_seconds(date_time_to_datetime(combined_data.pop('DATE_GMT'), combined_data.pop(' TIME_GMT'))))
                         combined_data.index = combined_data[self.DATETIME]
                     elif cruise_prefix in ('ae'):
                         ymd = pd.to_datetime(combined_data['YMD'], format=metadata['date_format'])
                         hms_padded = combined_data[metadata['time_column']].apply(lambda x: f"{x:06}")
                         hms = hms_padded.str[:2] + ':' + hms_padded.str[2:4] + ':' + hms_padded.str[4:6]
                         combined_data = combined_data.drop(columns=['YMD', 'HMS'])
-                        combined_data.insert(0, self.DATETIME, date_time_to_datetime(ymd.dt.strftime('%Y-%m-%d'), hms))
+                        combined_data.insert(0, self.DATETIME, truncate_to_seconds(date_time_to_datetime(ymd.dt.strftime('%Y-%m-%d'), hms)))
                         combined_data.index = combined_data[self.DATETIME]
                     elif cruise_prefix in ('en'):
                         combined_data = combined_data.rename(columns={"DateTime_ISO8601": "date"})
-                        combined_data[self.DATETIME] = pd.to_datetime(combined_data[self.DATETIME], utc=True, errors="coerce")
+                        combined_data[self.DATETIME] = truncate_to_seconds(pd.to_datetime(combined_data[self.DATETIME], utc=True, errors="coerce"))
                     else:
                         if metadata['time_column']:
                             combined_data['datetime'] = pd.to_datetime(
@@ -174,11 +175,15 @@ class Command(BaseCommand):
                 start_datetime = None if pd.isna(start_datetime) else self.make_aware_if_naive(start_datetime)
                 end_datetime = None if pd.isna(end_datetime) else self.make_aware_if_naive(end_datetime)                
 
-                Underway.objects.update_or_create(
+                # one Underway record per cruise: replace any existing ones so a
+                # re-import with different start/end times doesn't add a duplicate
+                with transaction.atomic():
+                    Underway.objects.filter(cruise=cruise).delete()
+                    Underway.objects.create(
                         cruise=cruise,
                         start_datetime=start_datetime,
                         end_datetime=end_datetime,
-                        )       
+                    )
                 
                 # Store the Underway data in the vast media store
                 csv_buffer = StringIO()
