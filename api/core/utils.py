@@ -191,6 +191,17 @@ def get_store():
         prefixed = PrefixStore(base_store, prefix)
         yield prefixed
 
+def truncate_to_seconds(dt):
+    """Drop fractional seconds from a datetime Series or scalar.
+
+    pandas writes tz-aware datetimes to CSV value by value, so a column
+    where only some values have fractional seconds comes out with mixed
+    resolution. Truncating gives uniform whole-second timestamps.
+    """
+    if isinstance(dt, pd.Series):
+        return dt.dt.floor('s')
+    return dt.floor('s')
+
 def date_time_to_datetime(date, time):
     try:
         # for Series objects (e.g., DataFrame columns)

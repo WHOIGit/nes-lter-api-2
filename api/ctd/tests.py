@@ -1,4 +1,5 @@
 import csv
+import io
 import tempfile
 from io import StringIO
 from pathlib import Path
@@ -6,7 +7,7 @@ from unittest import mock
 
 import pandas as pd
 from django.core.management import call_command
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 
 from core.models import Cruise, Vessel
 from ctd.management.commands.importcruise import Command as ImportCruiseCommand
@@ -155,3 +156,31 @@ class BroadscaleCruiseListTests(TestCase):
     def test_landing_page_links_to_download(self):
         response = self.client.get('/')
         self.assertContains(response, self.URL)
+
+
+class UnderwayFallbackTimeTests(SimpleTestCase):
+    """Cruise start/end taken from underway data are truncated to whole seconds."""
+
+    CSV = (
+        "date,spd\n"
+        "2017-05-03 13:59:17+00:00,0.5\n"
+        "2017-05-03 13:59:18.313000+00:00,8.1\n"
+        "2017-05-22 12:06:32.886000+00:00,7.9\n"
+        "2017-05-22 12:06:33+00:00,0.1\n"
+    )
+
+    def buffer(self):
+        return io.BytesIO(self.CSV.encode())
+
+    def test_start_truncated(self):
+        start = ImportCruiseCommand().get_underway_start('ar', self.buffer())
+        self.assertEqual(start, pd.Timestamp('2017-05-03 13:59:18', tz='UTC'))
+
+    def test_end_truncated(self):
+        end = ImportCruiseCommand().get_underway_end('ar', self.buffer())
+        self.assertEqual(end, pd.Timestamp('2017-05-22 12:06:32', tz='UTC'))
+
+    def test_parse_handles_missing_and_z_suffix(self):
+        parse = ImportCruiseCommand.parse_underway_date
+        self.assertIsNone(parse(float('nan')))
+        self.assertEqual(parse('2019-02-01T10:00:00.75Z'), pd.Timestamp('2019-02-01 10:00:00', tz='UTC'))

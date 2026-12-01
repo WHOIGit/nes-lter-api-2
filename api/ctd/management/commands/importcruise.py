@@ -4,7 +4,7 @@ import re
 from django.core.management.base import BaseCommand, CommandError
 import pandas as pd
 from core.models import Cruise, Vessel, Underway
-from core.utils import get_store
+from core.utils import get_store, truncate_to_seconds
 from core.models import Vessel
 from pathlib import Path
 import logging
@@ -69,6 +69,13 @@ class Command(BaseCommand):
         return None, None
 
 
+    @staticmethod
+    def parse_underway_date(value):
+        """Parse an underway CSV date string, truncated to whole seconds."""
+        if pd.isna(value):
+            return None
+        return truncate_to_seconds(pd.Timestamp(value))
+
     def get_underway_start(self, vessel_code, csv_buffer):
         speed_col = self.UNDERWAY_SPEED_COLUMN[vessel_code.lower()]
         # Return the first underway record where speed > 2.
@@ -87,7 +94,7 @@ class Command(BaseCommand):
         if underway.empty:
             return None
 
-        return underway.iloc[0]["date"]
+        return self.parse_underway_date(underway.iloc[0]["date"])
 
     def get_underway_end(self, vessel_code, csv_buffer):
         speed_col = self.UNDERWAY_SPEED_COLUMN[vessel_code.lower()]
@@ -107,7 +114,7 @@ class Command(BaseCommand):
         if underway.empty:
             return None
 
-        return underway.iloc[-1]["date"]
+        return self.parse_underway_date(underway.iloc[-1]["date"])
 
     def handle(self, *args, **options):
         cruise_name = options['cruise_name']
